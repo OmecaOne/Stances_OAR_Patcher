@@ -100,7 +100,7 @@ static class Cli
         var plan = Planner.Build(submods, dars, options, others);
         var outDir = a.Optional("out") ?? Path.Combine(a.Required("mods"), $"Stances Patch - {scan.ModName} ({string.Join(", ", plan.Stances)})");
         if (a.Optional("profile") is { } profileDir)
-            new Providers(a.Required("mods"), ModList.Enabled(profileDir), scan.ModName).Annotate(plan, Path.GetFileName(outDir));
+            new Providers(a.Required("mods"), ModList.Enabled(profileDir), scan.ModName, Mo2.FromFolder(a.Required("mods"))?.OverwriteDir).Annotate(plan, Path.GetFileName(outDir));
 
         foreach (var i in plan.Items)
             Console.WriteLine($"{i.Kind,-16} {i.Project,-22} {i.OriginalPriority,11} -> {i.NewPriority,11}  {i.Source}{(i.DisplayName is { } n ? $"  →  \"{n}\"" : "")}" +

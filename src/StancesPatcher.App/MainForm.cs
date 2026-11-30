@@ -1,24 +1,28 @@
+using System.Diagnostics;
 using StancesPatcher.Core;
 
 namespace StancesPatcher.App;
 
-/// <summary>Pick a moveset, tick submods, choose stances and priorities, write the patch mod.</summary>
+/// <summary>Pick a moveset, tick submods, choose stances, priorities and names, write the patch mod.</summary>
 sealed class MainForm : Form
 {
     readonly Settings settings = Settings.Load();
-    List<ModScan> scans = [];
+    Mo2Instance? instance;
+    List<(ModScan Scan, bool Enabled)> scans = [];
     List<PriorityUse> allPriorities = [];
     List<string> enabledMods = [];
     Providers? providers;
     ModScan? current;
+    bool currentEnabled;
     readonly List<Row> rows = [];
     readonly Dictionary<string, int> manual = [];
     readonly Dictionary<string, string> manualNames = [];
     bool updating;
 
     // --- controls ---------------------------------------------------------------------------
-    readonly TextBox modsDir = new() { Width = 420 };
-    readonly ComboBox profile = new() { Width = 220, DropDownStyle = ComboBoxStyle.DropDownList };
+    readonly ComboBox instances = new() { Width = 460, DropDownStyle = ComboBoxStyle.DropDownList };
+    readonly ComboBox profile = new() { Width = 200, DropDownStyle = ComboBoxStyle.DropDownList };
+    readonly CheckBox showDisabled = new() { Text = "Show disabled mods", AutoSize = true, Anchor = AnchorStyles.Left };
     readonly TextBox filter = new() { Dock = DockStyle.Top, PlaceholderText = "Filter mods…" };
     readonly ListView modList = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false };
     readonly DataGridView grid = new()
@@ -33,12 +37,13 @@ sealed class MainForm : Form
     readonly RadioButton darUpgrade = new() { Text = "Upgrade to OAR", AutoSize = true, Checked = true }, darKeep = new() { Text = "Keep as DAR", AutoSize = true };
     readonly CheckBox replaceExisting = new() { Text = "Replace existing Stances conditions", AutoSize = true, Checked = true };
     readonly CheckBox readableNames = new() { Text = "Readable names for numbered sections", AutoSize = true, Checked = true };
-    readonly TextBox outName = new() { Width = 360 };
+    readonly TextBox outName = new() { Width = 380 };
     readonly TextBox log = new() { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical };
 
     sealed class Row
     {
         public required string Key { get; init; }
+        public required string RelativeDir { get; init; }
         public OarSubmod? Oar { get; init; }
         public DarFolder? Dar { get; init; }
         public bool Selected { get; set; } = true;
@@ -47,18 +52,22 @@ sealed class MainForm : Form
     public MainForm()
     {
         Text = $"Stances OAR Patcher {Writer.ToolVersion}";
-        Width = 1400; Height = 860;
+        Width = 1400; Height = 880;
         StartPosition = FormStartPosition.CenterScreen;
 
-        var browse = new Button { Text = "Browse…", AutoSize = true };
+        var chooseFolder = new Button { Text = "Choose folder…", AutoSize = true };
         var scan = new Button { Text = "Scan", AutoSize = true };
-        var top = Flow(new Label { Text = "MO2 mods folder:", AutoSize = true, Anchor = AnchorStyles.Left }, modsDir, browse,
-                       new Label { Text = "Profile:", AutoSize = true, Anchor = AnchorStyles.Left }, profile, scan);
+        var top = Flow(Caption("MO2 instance:"), instances, chooseFolder, Caption("Profile:"), profile, showDisabled, scan);
 
-        modList.Columns.Add("Mod", 290);
-        modList.Columns.Add("OAR", 50, HorizontalAlignment.Right);
-        modList.Columns.Add("DAR", 50, HorizontalAlignment.Right);
-        modList.Columns.Add("Stance", 55, HorizontalAlignment.Right);
+        modList.Columns.Add("Mod", 280);
+        modList.Columns.Add("OAR", 45, HorizontalAlignment.Right);
+        modList.Columns.Add("DAR", 45, HorizontalAlignment.Right);
+        modList.Columns.Add("Stance", 50, HorizontalAlignment.Right);
+        modList.Columns.Add("On", 35);
+        modList.ContextMenuStrip = RightClickMenu(("Open mod folder in Explorer", () =>
+        {
+            if (modList.SelectedItems.Count > 0) OpenFolder(((ModScan)modList.SelectedItems[0].Tag!).Root);
+        }));
         var left = new Panel { Dock = DockStyle.Fill };
         left.Controls.Add(modList);
         left.Controls.Add(filter);
@@ -70,33 +79,39 @@ sealed class MainForm : Form
 
         var selectAll = new Button { Text = "Select all", AutoSize = true };
         var selectNone = new Button { Text = "Select none", AutoSize = true };
-        var resetPrio = new Button { Text = "Reset edits", AutoSize = true };
-        var write = new Button { Text = "Write patch", AutoSize = true, Font = new Font(Font, FontStyle.Bold) };
+        var resetEdits = new Button { Text = "Reset priority/name edits", AutoSize = true };
+        var write = new Button
+        {
+            Text = "Write patch", Width = 220, Height = 52, Font = new Font(Font.FontFamily, 13f, FontStyle.Bold),
+            Margin = new Padding(12, 6, 6, 6),
+        };
         var options = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
         options.Controls.AddRange([
             Group("Stance(s) - any of", high, mid, low),
             Group("Priority", keep, offset, band, priorityValue),
             Group("DAR folders", darUpgrade, darKeep),
             Group("Options", replaceExisting, readableNames),
-            Group("Output mod (in the mods folder)", outName),
-            Group("", selectAll, selectNone, resetPrio, write),
+            Group("Submods in the list", selectAll, selectNone, resetEdits),
+            Group("Output mod (new folder in the mods folder)", outName),
+            write,
         ]);
 
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 110));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 100));
         layout.Controls.Add(top, 0, 0);
         layout.Controls.Add(split, 0, 1);
         layout.Controls.Add(options, 0, 2);
         layout.Controls.Add(log, 0, 3);
         Controls.Add(layout);
 
-        modsDir.Text = settings.ModsDir;
-        browse.Click += (_, _) => Browse();
-        modsDir.Leave += (_, _) => FillProfiles();
+        showDisabled.Checked = settings.ShowDisabled;
+        chooseFolder.Click += (_, _) => ChooseFolder();
+        instances.SelectedIndexChanged += (_, _) => InstanceChanged();
         scan.Click += async (_, _) => await ScanAsync();
+        showDisabled.CheckedChanged += (_, _) => { settings.ShowDisabled = showDisabled.Checked; settings.Save(); FillModList(); };
         filter.TextChanged += (_, _) => FillModList();
         modList.SelectedIndexChanged += (_, _) => SelectMod();
         foreach (var c in new Control[] { high, mid, low, keep, offset, band, priorityValue, darUpgrade, darKeep, replaceExisting, readableNames })
@@ -108,18 +123,19 @@ sealed class MainForm : Form
             }
         selectAll.Click += (_, _) => SetAll(true);
         selectNone.Click += (_, _) => SetAll(false);
-        resetPrio.Click += (_, _) => { manual.Clear(); manualNames.Clear(); Recompute(); };
+        resetEdits.Click += (_, _) => { manual.Clear(); manualNames.Clear(); Recompute(); };
         write.Click += (_, _) => WritePatch();
         // The splitter position only sticks once the window has its size.
         Shown += async (_, _) =>
         {
-            split.SplitterDistance = 470;
-            FillProfiles();
-            if (profile.SelectedItem is not null) await ScanAsync();
+            split.SplitterDistance = 500;
+            if (FindInstance()) await ScanAsync();
         };
     }
 
     // --- layout helpers ---------------------------------------------------------------------
+
+    static Label Caption(string text) => new() { Text = text, AutoSize = true, Anchor = AnchorStyles.Left };
 
     static FlowLayoutPanel Flow(params Control[] controls)
     {
@@ -131,76 +147,145 @@ sealed class MainForm : Form
     static GroupBox Group(string title, params Control[] controls)
     {
         var g = new GroupBox { Text = title, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(6, 4, 6, 4) };
-        var p = Flow(controls);
-        g.Controls.Add(p);
+        g.Controls.Add(Flow(controls));
         return g;
+    }
+
+    static ContextMenuStrip RightClickMenu(params (string Text, Action Action)[] items)
+    {
+        var menu = new ContextMenuStrip();
+        foreach (var (text, action) in items) menu.Items.Add(text, null, (_, _) => action());
+        return menu;
+    }
+
+    static void OpenFolder(string path)
+    {
+        if (Directory.Exists(path)) Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
     }
 
     void BuildGrid()
     {
         grid.Columns.Add(new DataGridViewCheckBoxColumn { Name = "sel", HeaderText = "Patch", Width = 50 });
         foreach (var (name, header, width) in new[] {
-            ("kind", "Type", 45), ("view", "View", 45), ("name", "Submod", 250), ("anims", "Anims", 50),
-            ("now", "Stance now", 80), ("orig", "Priority", 95), ("new", "New priority", 105), ("oarname", "Name in OAR", 200), ("notes", "Notes", 400) })
+            ("kind", "Type", 45), ("view", "View", 40), ("name", "Submod", 250), ("anims", "Anims", 50),
+            ("now", "Stance now", 75), ("orig", "Priority", 95), ("new", "New priority", 105), ("oarname", "Name in OAR", 200), ("notes", "Notes", 400) })
             grid.Columns.Add(new DataGridViewTextBoxColumn { Name = name, HeaderText = header, Width = width, ReadOnly = name is not ("new" or "oarname") });
         grid.Columns["orig"]!.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
         grid.Columns["new"]!.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
         grid.Columns["notes"]!.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
         grid.CurrentCellDirtyStateChanged += (_, _) => { if (grid.IsCurrentCellDirty && grid.CurrentCell is DataGridViewCheckBoxCell) grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
         grid.CellValueChanged += GridValueChanged;
+        // Right-click selects the row under the mouse, then shows the menu.
+        grid.CellMouseDown += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Right && e.RowIndex >= 0)
+                grid.CurrentCell = grid.Rows[e.RowIndex].Cells[Math.Max(e.ColumnIndex, 0)];
+        };
+        grid.ContextMenuStrip = RightClickMenu(("Open submod folder in Explorer", () =>
+        {
+            if (grid.CurrentRow?.Tag is Row r && current is not null)
+                OpenFolder(Path.Combine(current.Root, r.RelativeDir.Replace('/', Path.DirectorySeparatorChar)));
+        }));
     }
 
-    // --- scanning ---------------------------------------------------------------------------
+    // --- MO2 instance and scanning ------------------------------------------------------------
 
-    void Browse()
+    /// <summary>
+    /// The last used folder if it still exists, else MO2's own settings (global instances, or the portable MO2 the tool
+    /// sits in). Several candidates or none: the user is told to choose.
+    /// </summary>
+    bool FindInstance()
     {
-        using var dlg = new FolderBrowserDialog { Description = "MO2 mods folder (the one with all mod folders)", SelectedPath = modsDir.Text };
+        var detected = Mo2.Detect(AppContext.BaseDirectory);
+        instances.Items.Clear();
+        foreach (var i in detected) instances.Items.Add(i);
+        if (settings.ModsDir.Length > 0 && Mo2.FromFolder(settings.ModsDir) is { } saved)
+        {
+            var match = detected.FirstOrDefault(i => SamePath(i.ModsDir, saved.ModsDir));
+            if (match is null) instances.Items.Add(match = saved);
+            instances.SelectedItem = match;
+            return true;
+        }
+        if (detected.Count == 1)
+        {
+            instances.SelectedItem = detected[0];
+            Log($"Using the MO2 instance found in MO2's settings: {detected[0]}");
+            return true;
+        }
+        var message = detected.Count == 0
+            ? "No Mod Organizer 2 installation was found.\n\nClick \"Choose folder…\" and pick your MO2 mods folder (the folder that holds all mod folders)."
+            : "Several MO2 instances were found. Choose yours in the \"MO2 instance\" list (or use \"Choose folder…\").";
+        Log(message.Replace("\n\n", " "));
+        MessageBox.Show(this, message, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        return false;
+    }
+
+    static bool SamePath(string a, string b) =>
+        string.Equals(Path.GetFullPath(a).TrimEnd('\\'), Path.GetFullPath(b).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+
+    void ChooseFolder()
+    {
+        using var dlg = new FolderBrowserDialog { Description = "MO2 mods folder (the folder with all mod folders) or the MO2 base folder" };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        modsDir.Text = dlg.SelectedPath;
-        FillProfiles();
+        if (Mo2.FromFolder(dlg.SelectedPath) is not { } chosen)
+        {
+            MessageBox.Show(this, "That doesn't look like an MO2 folder: no \"profiles\" folder was found next to it.\n\n" +
+                                  "Choose MO2's mods folder or the MO2 base folder that holds mods and profiles.", Text,
+                            MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        var existing = instances.Items.Cast<Mo2Instance>().FirstOrDefault(i => SamePath(i.ModsDir, chosen.ModsDir));
+        if (existing is null) instances.Items.Add(existing = chosen);
+        instances.SelectedItem = existing;
     }
 
-    /// <summary>MO2 keeps "profiles" next to "mods" in the same base folder.</summary>
-    void FillProfiles()
+    void InstanceChanged()
     {
+        instance = instances.SelectedItem as Mo2Instance;
         profile.Items.Clear();
-        var parent = Directory.Exists(modsDir.Text) ? Path.GetDirectoryName(Path.GetFullPath(modsDir.Text)) : null;
-        var profilesDir = parent is null ? null : Directory.EnumerateDirectories(parent, "profiles", new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive }).FirstOrDefault();
-        if (profilesDir is null) return;
-        foreach (var p in Directory.EnumerateDirectories(profilesDir).Where(d => File.Exists(Path.Combine(d, "modlist.txt"))))
-            profile.Items.Add(Path.GetFileName(p));
+        if (instance is null) return;
+        foreach (var p in Mo2.Profiles(instance)) profile.Items.Add(p);
         profile.SelectedItem = profile.Items.Contains(settings.Profile) ? settings.Profile : profile.Items.Cast<object>().FirstOrDefault();
+        if (profile.Items.Count == 0) Log($"No profiles with a modlist.txt in {instance.ProfilesDir}.");
     }
-
-    string ProfileDir => Path.Combine(Path.GetDirectoryName(Path.GetFullPath(modsDir.Text))!, "profiles", (string)profile.SelectedItem!);
 
     async Task ScanAsync()
     {
-        if (!Directory.Exists(modsDir.Text) || profile.SelectedItem is null)
+        if (instance is null || profile.SelectedItem is null)
         {
-            Log("Choose the MO2 mods folder and a profile first.");
+            MessageBox.Show(this, "Choose the MO2 instance (or folder) and a profile first.", Text);
             return;
         }
-        settings.ModsDir = modsDir.Text;
+        settings.ModsDir = instance.ModsDir;
         settings.Profile = (string)profile.SelectedItem;
         settings.Save();
         UseWaitCursor = true;
-        var mods = modsDir.Text;
-        var profileDir = ProfileDir;
+        var inst = instance;
+        var profileDir = Path.Combine(inst.ProfilesDir, settings.Profile);
+        Log("Scanning all mods of the profile…");
         try
         {
-            enabledMods = ModList.Enabled(profileDir);
-            scans = await Task.Run(() => enabledMods
-                .Select(n => Path.Combine(mods, n))
-                .Where(Directory.Exists)
-                .Select(d => Scanner.ScanMod(d))
-                .Where(s => s.HasAnimations)
+            var all = ModList.All(profileDir);
+            enabledMods = all.Where(m => m.Enabled).Select(m => m.Name).ToList();
+            var title = Text;
+            IProgress<int> progress = new Progress<int>(n => Text = $"{title} - scanning {n}/{all.Count}");
+            var done = 0;
+            scans = await Task.Run(() => all
+                .Where(m => Directory.Exists(Path.Combine(inst.ModsDir, m.Name)))
+                .Select(m =>
+                {
+                    var scan = Scanner.ScanMod(Path.Combine(inst.ModsDir, m.Name), m.Name);
+                    if (++done % 25 == 0) progress.Report(done);
+                    return (Scan: scan, m.Enabled);
+                })
+                .Where(x => x.Scan.HasAnimations)
                 .ToList());
-            allPriorities = scans.SelectMany(s =>
-                s.Submods.Where(x => !x.Disabled).Select(x => new PriorityUse(x.Project, x.Priority, x.Key))
-                 .Concat(s.DarFolders.Select(d => new PriorityUse(d.Project, d.Priority, d.Key)))).ToList();
-            Log($"Profile '{settings.Profile}': {scans.Count} enabled mods with OAR/DAR animations.");
-            foreach (var e in scans.SelectMany(s => s.Errors).Take(20)) Log($"  read error: {e}");
+            Text = title;
+            allPriorities = scans.Where(s => s.Enabled).SelectMany(s =>
+                s.Scan.Submods.Where(x => !x.Disabled).Select(x => new PriorityUse(x.Project, x.Priority, x.Key))
+                 .Concat(s.Scan.DarFolders.Select(d => new PriorityUse(d.Project, d.Priority, d.Key)))).ToList();
+            Log($"Profile '{settings.Profile}': {scans.Count(s => s.Enabled)} enabled and {scans.Count(s => !s.Enabled)} disabled mods with OAR/DAR animations.");
+            foreach (var e in scans.SelectMany(s => s.Scan.Errors).Take(20)) Log($"  read error: {e}");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -214,30 +299,37 @@ sealed class MainForm : Form
     {
         modList.BeginUpdate();
         modList.Items.Clear();
-        foreach (var s in scans.Where(s => filter.Text.Length == 0 || s.ModName.Contains(filter.Text, StringComparison.OrdinalIgnoreCase))
-                               .OrderBy(s => s.ModName, StringComparer.OrdinalIgnoreCase))
+        foreach (var (s, enabled) in scans.Where(x => (x.Enabled || showDisabled.Checked)
+                                                      && (filter.Text.Length == 0 || x.Scan.ModName.Contains(filter.Text, StringComparison.OrdinalIgnoreCase)))
+                                          .OrderBy(x => x.Scan.ModName, StringComparer.OrdinalIgnoreCase))
         {
             var gated = s.Submods.Count(x => x.StancePerks.Count > 0);
-            modList.Items.Add(new ListViewItem([s.ModName, s.Submods.Count.ToString(), s.DarFolders.Count.ToString(), gated > 0 ? gated.ToString() : ""]) { Tag = s });
+            modList.Items.Add(new ListViewItem([s.ModName, s.Submods.Count.ToString(), s.DarFolders.Count.ToString(),
+                                                gated > 0 ? gated.ToString() : "", enabled ? "yes" : "off"])
+            {
+                Tag = s, ForeColor = enabled ? SystemColors.WindowText : SystemColors.GrayText,
+            });
         }
         modList.EndUpdate();
     }
 
     void SelectMod()
     {
-        if (modList.SelectedItems.Count == 0) return;
+        if (modList.SelectedItems.Count == 0 || instance is null) return;
         current = (ModScan)modList.SelectedItems[0].Tag!;
-        providers = new Providers(modsDir.Text, enabledMods, current.ModName);
+        currentEnabled = enabledMods.Contains(current.ModName);
+        providers = new Providers(instance.ModsDir, enabledMods, current.ModName, instance.OverwriteDir);
         manual.Clear();
         manualNames.Clear();
         rows.Clear();
         rows.AddRange(current.Submods.OrderBy(s => s.Project).ThenBy(s => s.Pack).ThenByDescending(s => s.Priority)
-                             .Select(s => new Row { Key = s.Key, Oar = s }));
+                             .Select(s => new Row { Key = s.Key, RelativeDir = s.RelativeDir, Oar = s }));
         rows.AddRange(current.DarFolders.OrderBy(d => d.Project).ThenByDescending(d => d.Priority)
-                             .Select(d => new Row { Key = d.Key, Dar = d }));
+                             .Select(d => new Row { Key = d.Key, RelativeDir = d.RelativeDir, Dar = d }));
         outName.Text = DefaultOutName();
         FillGrid();
         Recompute();
+        if (!currentEnabled) Log($"'{current.ModName}' is disabled in this profile; the patch only works once both are enabled.");
     }
 
     // --- grid / plan ------------------------------------------------------------------------
@@ -352,7 +444,7 @@ sealed class MainForm : Form
             r.Selected = gr.Cells["sel"].Value is true;
         else if (col == "new")
         {
-            var text = (gr.Cells["new"].Value as string ?? "").Replace(",", "").Replace(".", "").Replace(" ", "").Replace(" ", "");
+            var text = new string((gr.Cells["new"].Value as string ?? "").Where(ch => char.IsDigit(ch) || ch == '-').ToArray());
             if (int.TryParse(text, out var p)) manual[r.Key] = p;
             else if (text.Length == 0) manual.Remove(r.Key);
             else Log($"'{gr.Cells["new"].Value}' is not a whole number.");
@@ -398,14 +490,14 @@ sealed class MainForm : Form
     void WritePatch()
     {
         var plan = BuildPlan(out var problem);
-        if (plan is null) { MessageBox.Show(this, problem, Text); return; }
+        if (plan is null || instance is null) { MessageBox.Show(this, problem ?? "Choose the MO2 instance first.", Text); return; }
         var name = outName.Text.Trim();
         if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
         {
             MessageBox.Show(this, "Enter a valid output mod name.", Text);
             return;
         }
-        var outDir = Path.Combine(modsDir.Text, name);
+        var outDir = Path.Combine(instance.ModsDir, name);
         var overwrite = false;
         if (Directory.Exists(outDir) && Directory.EnumerateFileSystemEntries(outDir).Any())
         {
@@ -427,11 +519,12 @@ sealed class MainForm : Form
             MessageBox.Show(this, $"Writing failed: {e.Message}", Text);
             return;
         }
-        Log($"Wrote {plan.Items.Count} files to {outDir}");
+        Log($"Wrote {plan.Items.Count} submods to {outDir}");
         MessageBox.Show(this,
             $"Done: {plan.Items.Count} submods patched into the new mod\n\n{name}\n\n" +
             $"In MO2: refresh (F5), enable it, and keep it BELOW '{current.ModName}' in the left pane (higher priority), " +
-            "so its files win. Disable or delete it to undo.", Text);
+            "so its files win. Disable or delete it to undo." +
+            (currentEnabled ? "" : $"\n\n'{current.ModName}' is disabled in this profile: enable it too."), Text);
     }
 
     void Log(string line) => log.AppendText(line + Environment.NewLine);

@@ -228,13 +228,14 @@ public static class Scanner
 public static class ModList
 {
     /// <summary>Enabled mods, lowest priority first (the order MO2 stacks them).</summary>
-    public static List<string> Enabled(string profileDir)
-    {
-        var lines = File.ReadAllLines(Path.Combine(profileDir, "modlist.txt"));
-        return lines.Where(l => l.StartsWith('+'))
-                    .Select(l => l[1..].Trim())
-                    .Where(n => !n.EndsWith("_separator", StringComparison.OrdinalIgnoreCase))
-                    .Reverse()
-                    .ToList();
-    }
+    public static List<string> Enabled(string profileDir) => All(profileDir).Where(m => m.Enabled).Select(m => m.Name).ToList();
+
+    /// <summary>Every managed mod of the profile with its state, lowest priority first.</summary>
+    public static List<(string Name, bool Enabled)> All(string profileDir) =>
+        File.ReadAllLines(Path.Combine(profileDir, "modlist.txt"))
+            .Where(l => l.StartsWith('+') || l.StartsWith('-'))
+            .Select(l => (Name: l[1..].Trim(), Enabled: l[0] == '+'))
+            .Where(m => !m.Name.EndsWith("_separator", StringComparison.OrdinalIgnoreCase))
+            .Reverse()
+            .ToList();
 }

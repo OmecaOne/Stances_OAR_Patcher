@@ -29,8 +29,13 @@ so enabling the patch mod above the moveset makes it stance-exclusive, and disab
 - In game: Stances - Dynamic Animation Sets and Open Animation Replacer.
 
 ## Usage
-GUI: run `StancesOARPatcher.exe`, choose the MO2 mods folder and profile, pick a mod, tick submods and stances,
-check the priorities, **Write patch**. In MO2: refresh, enable the new mod, keep it below (= after) the moveset.
+GUI: run `StancesOARPatcher.exe`. It finds your MO2 instance from MO2's own settings (global instances in
+`%LOCALAPPDATA%\ModOrganizer`, or the portable MO2 it sits in); if there is none or several, it asks you to choose,
+or pick the folder yourself with **Choose folder…** (MO2's mods folder or its base folder). Choose the profile,
+pick a mod (disabled mods can be shown too), tick submods and stances, check priorities and names, **Write patch**.
+Right-click a mod or submod to open its folder. In MO2: refresh, enable the new mod, keep it below (= after) the moveset.
+
+Some antivirus programs flag new, unsigned single-file .NET programs by heuristics; the source is in this repository.
 
 Command line (`StancesPatcher.Cli`): `list`, `show`, `patch`, `dar-check`; run it without arguments for the options.
 
@@ -41,6 +46,9 @@ Command line (`StancesPatcher.Cli`): `list`, `show`, `patch`, `dar-check`; run i
 - `src/StancesPatcher.Cli`: command line front end.
 
 Build: `dotnet build StancesPatcher.sln -c Release`; release exe: `dotnet publish src/StancesPatcher.App -c Release`.
+
+## License
+MIT (see `LICENSE`).
 
 ## Credits
 - DAR function names and their OAR equivalents follow SARDONYX's [dar-to-oar](https://github.com/SARDONYX-sard/dar-to-oar)

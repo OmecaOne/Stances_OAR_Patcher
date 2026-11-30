@@ -27,8 +27,30 @@ public static class Oar
     public static JsonObject ReadObject(string path)
     {
         var text = File.ReadAllText(path, Encoding.UTF8);
-        return JsonNode.Parse(text, documentOptions: ReadOptions) as JsonObject
-               ?? throw new InvalidDataException($"{path}: not a JSON object");
+        using var doc = JsonDocument.Parse(text, ReadOptions);
+        return ToNode(doc.RootElement) as JsonObject ?? throw new InvalidDataException($"{path}: not a JSON object");
+    }
+
+    /// <summary>
+    /// JsonElement → JsonNode, keeping the FIRST of duplicate keys (some shipped configs repeat a key; OAR's rapidjson
+    /// FindMember also returns the first). JsonNode.Parse would throw on them.
+    /// </summary>
+    static JsonNode? ToNode(JsonElement e)
+    {
+        switch (e.ValueKind)
+        {
+            case JsonValueKind.Object:
+                var o = new JsonObject();
+                foreach (var p in e.EnumerateObject())
+                    if (!o.ContainsKey(p.Name)) o[p.Name] = ToNode(p.Value);
+                return o;
+            case JsonValueKind.Array:
+                return new JsonArray(e.EnumerateArray().Select(ToNode).ToArray());
+            case JsonValueKind.Null:
+                return null;
+            default:
+                return JsonValue.Create(e.Clone());
+        }
     }
 
     public static void Write(string path, JsonNode node)

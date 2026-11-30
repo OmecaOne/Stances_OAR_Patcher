@@ -7,6 +7,7 @@ sealed class Settings
 {
     public string ModsDir { get; set; } = "";
     public string Profile { get; set; } = "";
+    public bool ShowDisabled { get; set; } = true;
 
     static string FilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "StancesOARPatcher", "settings.json");

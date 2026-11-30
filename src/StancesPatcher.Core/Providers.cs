@@ -11,13 +11,13 @@ public sealed class Providers
     readonly List<(string Name, string Root)> roots;
     readonly Dictionary<string, List<string>> cache = new(StringComparer.OrdinalIgnoreCase);
 
-    public Providers(string modsDir, IEnumerable<string> enabledMods, string sourceMod)
+    public Providers(string modsDir, IEnumerable<string> enabledMods, string sourceMod, string? overwriteDir)
     {
         roots = enabledMods.Where(m => !m.Equals(sourceMod, StringComparison.OrdinalIgnoreCase))
                            .Select(m => (m, Path.Combine(modsDir, m)))
                            .Where(m => Directory.Exists(m.Item2))
                            .ToList();
-        if (OverwriteDir(modsDir) is { } overwrite) roots.Add((OverwriteName, overwrite));
+        if (overwriteDir is not null && Directory.Exists(overwriteDir)) roots.Add((OverwriteName, overwriteDir));
     }
 
     public List<string> Of(string relativePath)
@@ -27,24 +27,22 @@ public sealed class Providers
         return cache[relativePath] = roots.Where(r => File.Exists(Path.Combine(r.Root, rel))).Select(r => r.Name).ToList();
     }
 
-    /// <summary>Adds a note to every item whose output file another mod (not the patch itself) or Overwrite also has.</summary>
+    /// <summary>Adds a note to every item whose files another mod (not the patch itself) or Overwrite also has.</summary>
     public void Annotate(PatchPlan plan, string outModName)
     {
         foreach (var item in plan.Items)
         {
-            var hits = Of(item.OutputPath).Where(n => !n.Equals(outModName, StringComparison.OrdinalIgnoreCase)).ToList();
-            if (hits.Count == 0) continue;
-            item.Notes.Add($"{Path.GetFileName(item.OutputPath)} also in {string.Join(", ", hits)}" +
-                           (hits.Contains(OverwriteName) ? " (Overwrite wins over the patch: move or delete it there)"
-                                                         : " (the one lower in MO2's list wins)"));
+            // The pack's config.json is shared by design; the submod files and the DAR switch-off must win.
+            var paths = item.ExtraFiles.Select(f => f.Path).Where(p => p.Contains("DynamicAnimationReplacer", StringComparison.OrdinalIgnoreCase))
+                            .Prepend(item.OutputPath);
+            foreach (var path in paths)
+            {
+                var hits = Of(path).Where(n => !n.Equals(outModName, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (hits.Count == 0) continue;
+                item.Notes.Add($"{Path.GetFileName(path)} also in {string.Join(", ", hits)}" +
+                               (hits.Contains(OverwriteName) ? " (Overwrite wins over the patch: move or delete it there)"
+                                                             : " (the one lower in MO2's list wins)"));
+            }
         }
-    }
-
-    /// <summary>MO2 keeps "overwrite" next to "mods" in the base folder.</summary>
-    public static string? OverwriteDir(string modsDir)
-    {
-        var parent = Path.GetDirectoryName(Path.GetFullPath(modsDir).TrimEnd('\\', '/'));
-        return parent is null ? null
-            : Directory.EnumerateDirectories(parent, "overwrite", new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive }).FirstOrDefault();
     }
 }
