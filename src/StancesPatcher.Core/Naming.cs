@@ -45,7 +45,7 @@ public static partial class Naming
                 text = string.Join(name == "OR" ? "/" : " + ", inner);
                 break;
             case "IsEquippedType":
-                var v = c["Type"]?["value"]?.GetValue<double>() ?? -1;
+                var v = Oar.Num(c["Type"]?["value"]) ?? -1;
                 text = (left ? "Left " : "") + (v >= 0 && v < TypeNames.Length ? TypeNames[(int)v] : "Other");
                 break;
             case "IsActorBase":
@@ -73,11 +73,11 @@ public static partial class Naming
                 text = gv is null ? "" : gv.GetValue<string>();
                 break;
             case "IsMovementDirection":
-                var d = (int)(c["Direction"]?["value"]?.GetValue<double>() ?? 0);
+                var d = (int)(Oar.Num(c["Direction"]?["value"]) ?? 0);
                 text = d switch { 1 => "Forward", 2 => "Right", 3 => "Back", 4 => "Left", _ => "Standing" };
                 break;
             case "Random":
-                var p = c["Numeric value"]?["value"]?.GetValue<double>();
+                var p = Oar.Num(c["Numeric value"]?["value"]);
                 return p is null ? "Random" : $"Random {Math.Round(p.Value * 100).ToString(CultureInfo.InvariantCulture)}%";
             default:
                 // Flag conditions: IsSneaking → Sneaking, IsInCombat → In Combat.

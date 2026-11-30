@@ -62,12 +62,17 @@ public static class Oar
     public static string? Str(JsonObject o, string key) =>
         o[key] is JsonValue v && v.TryGetValue(out string? s) ? s : null;
 
-    public static int? Int(JsonObject o, string key)
+    public static int? Int(JsonObject o, string key) =>
+        Num(o[key]) is { } d ? (int)Math.Clamp(d, int.MinValue, int.MaxValue) : null;
+
+    /// <summary>Any JSON number as double: parsed values and the ones built in code (decimal from the DAR converter, int, long).</summary>
+    public static double? Num(JsonNode? node)
     {
-        if (o[key] is not JsonValue v) return null;
+        if (node is not JsonValue v) return null;
+        if (v.TryGetValue(out double d)) return d;
+        if (v.TryGetValue(out decimal m)) return (double)m;
+        if (v.TryGetValue(out long l)) return l;
         if (v.TryGetValue(out int i)) return i;
-        if (v.TryGetValue(out long l)) return (int)Math.Clamp(l, int.MinValue, int.MaxValue);
-        if (v.TryGetValue(out double d)) return (int)Math.Clamp(d, int.MinValue, int.MaxValue);
         return null;
     }
 

@@ -7,7 +7,7 @@ namespace StancesPatcher.Core;
 public static class Writer
 {
     public const string ManifestFile = "StancesPatch.json";
-    public const string ToolVersion = "1.0.0";
+    public const string ToolVersion = "1.0.1";
 
     public static void Write(PatchPlan plan, string sourceMod, string outRoot, bool overwrite)
     {
