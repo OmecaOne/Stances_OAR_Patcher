@@ -1,0 +1,67 @@
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace StancesPatcher.Core;
+
+/// <summary>JSON helpers for OAR config files.</summary>
+public static class Oar
+{
+    public const string ConfigFile = "config.json";
+    public const string UserFile = "user.json";
+
+    static readonly JsonDocumentOptions ReadOptions = new()
+    {
+        AllowTrailingCommas = true,
+        CommentHandling = JsonCommentHandling.Skip,
+    };
+
+    static readonly JsonSerializerOptions WriteOptions = new()
+    {
+        WriteIndented = true,
+        IndentSize = 4,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    public static JsonObject ReadObject(string path)
+    {
+        var text = File.ReadAllText(path, Encoding.UTF8);
+        return JsonNode.Parse(text, documentOptions: ReadOptions) as JsonObject
+               ?? throw new InvalidDataException($"{path}: not a JSON object");
+    }
+
+    public static void Write(string path, JsonNode node)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, node.ToJsonString(WriteOptions) + "\n", new UTF8Encoding(false));
+    }
+
+    public static string? Str(JsonObject o, string key) =>
+        o[key] is JsonValue v && v.TryGetValue(out string? s) ? s : null;
+
+    public static int? Int(JsonObject o, string key)
+    {
+        if (o[key] is not JsonValue v) return null;
+        if (v.TryGetValue(out int i)) return i;
+        if (v.TryGetValue(out long l)) return (int)Math.Clamp(l, int.MinValue, int.MaxValue);
+        if (v.TryGetValue(out double d)) return (int)Math.Clamp(d, int.MinValue, int.MaxValue);
+        return null;
+    }
+
+    public static JsonObject Multi(string kind, IEnumerable<JsonNode> children) => new()
+    {
+        ["condition"] = kind,
+        ["requiredVersion"] = "1.0.0.0",
+        ["Conditions"] = new JsonArray(children.ToArray()),
+    };
+
+    /// <summary>Local form ID as OAR compares it: no 0x, no leading zeros, no stray nulls, upper case.</summary>
+    public static string NormalizeFormId(string id)
+    {
+        var s = id.Replace("\0", "").Trim();
+        if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) s = s[2..];
+        s = s.TrimStart('0').ToUpperInvariant();
+        return s.Length == 0 ? "0" : s;
+    }
+}
