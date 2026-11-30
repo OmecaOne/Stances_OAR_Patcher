@@ -7,7 +7,7 @@ namespace StancesPatcher.Core;
 public static class Writer
 {
     public const string ManifestFile = "StancesPatch.json";
-    public const string ToolVersion = "0.1.0";
+    public const string ToolVersion = "1.0.0";
 
     public static void Write(PatchPlan plan, string sourceMod, string outRoot, bool overwrite)
     {
@@ -46,7 +46,7 @@ public static class Writer
             .Select(f => f?.GetValue<string>());
         foreach (var rel in files)
         {
-            if (rel is null || rel.Contains("..")) continue;
+            if (rel is null || rel.Contains("..") || Path.IsPathRooted(rel)) continue;
             var path = Path.Combine(outRoot, rel.Replace('/', Path.DirectorySeparatorChar));
             if (File.Exists(path)) File.Delete(path);
         }
