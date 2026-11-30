@@ -80,20 +80,34 @@ public static class Scanner
         MatchCasing = MatchCasing.CaseInsensitive,
     };
 
+    /// <summary>One level of the meshes walk; same attribute handling as <see cref="Recursive"/>.</summary>
+    static readonly EnumerationOptions Walk = new()
+    {
+        IgnoreInaccessible = true,
+        MatchCasing = MatchCasing.CaseInsensitive,
+        AttributesToSkip = System.IO.FileAttributes.ReparsePoint,
+    };
+
     public static ModScan ScanMod(string root, string? modName = null)
     {
         var scan = new ModScan { ModName = modName ?? Path.GetFileName(root.TrimEnd('\\', '/')), Root = root };
         var meshes = Directory.EnumerateDirectories(root, "meshes", Flat).FirstOrDefault();
         if (meshes is null) return scan;
-        foreach (var dir in Directory.EnumerateDirectories(meshes, "*", Recursive))
+        // Breadth-first like a recursive enumeration, but OAR/DAR folders are handed to their scanner and not walked again here.
+        var queue = new Queue<string>([meshes]);
+        while (queue.TryDequeue(out var parent))
         {
-            var name = Path.GetFileName(dir);
-            if (!string.Equals(Path.GetFileName(Path.GetDirectoryName(dir)), "animations", StringComparison.OrdinalIgnoreCase))
-                continue;
-            if (name.Equals("OpenAnimationReplacer", StringComparison.OrdinalIgnoreCase))
-                ScanOar(scan, dir);
-            else if (name.Equals("DynamicAnimationReplacer", StringComparison.OrdinalIgnoreCase))
-                ScanDar(scan, dir);
+            var inAnimations = Path.GetFileName(parent).Equals("animations", StringComparison.OrdinalIgnoreCase);
+            foreach (var dir in Directory.EnumerateDirectories(parent, "*", Walk))
+            {
+                var name = Path.GetFileName(dir);
+                if (inAnimations && name.Equals("OpenAnimationReplacer", StringComparison.OrdinalIgnoreCase))
+                    ScanOar(scan, dir);
+                else if (inAnimations && name.Equals("DynamicAnimationReplacer", StringComparison.OrdinalIgnoreCase))
+                    ScanDar(scan, dir);
+                else
+                    queue.Enqueue(dir);
+            }
         }
         AssignLabels(scan);
         return scan;

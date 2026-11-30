@@ -34,6 +34,8 @@ GUI: run `StancesOARPatcher.exe`. It finds your MO2 instance from MO2's own sett
 or pick the folder yourself with **Choose folder…** (MO2's mods folder or its base folder). Choose the profile,
 pick a mod (disabled mods can be shown too), tick submods and stances, check priorities and names, **Write patch**.
 Right-click a mod or submod to open its folder. In MO2: refresh, enable the new mod, keep it below (= after) the moveset.
+It can be started directly or as an MO2 executable (it reads the mods folder itself and doesn't need MO2's virtual file
+system). "Show disabled mods" off scans only the enabled mods (faster); ticking it later scans the disabled ones and adds them.
 
 Some antivirus programs flag new, unsigned single-file .NET programs by heuristics; the source is in this repository.
 

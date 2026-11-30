@@ -11,6 +11,10 @@ sealed class MainForm : Form
     List<(ModScan Scan, bool Enabled)> scans = [];
     List<PriorityUse> allPriorities = [];
     List<string> enabledMods = [];
+    /// <summary>Every mod of the scanned profile; the disabled ones are scanned only while "Show disabled mods" is ticked.</summary>
+    List<(string Name, bool Enabled)> profileMods = [];
+    bool disabledScanned;
+    bool scanning;
     Providers? providers;
     ModScan? current;
     bool currentEnabled;
@@ -55,6 +59,7 @@ sealed class MainForm : Form
     public MainForm()
     {
         Text = $"Stances OAR Patcher {Writer.ToolVersion}";
+        Icon = Environment.ProcessPath is { } exe ? Icon.ExtractAssociatedIcon(exe) : null;   // the exe's own icon (ApplicationIcon)
         Width = 1400; Height = 880;
         StartPosition = FormStartPosition.CenterScreen;
 
@@ -123,7 +128,13 @@ sealed class MainForm : Form
             await ScanAsync();
         };
         scan.Click += async (_, _) => await ScanAsync();
-        showDisabled.CheckedChanged += (_, _) => { settings.ShowDisabled = showDisabled.Checked; settings.Save(); FillModList(); };
+        showDisabled.CheckedChanged += async (_, _) =>
+        {
+            settings.ShowDisabled = showDisabled.Checked;
+            settings.Save();
+            FillModList();
+            if (showDisabled.Checked) await ScanDisabledAsync();
+        };
         filter.TextChanged += (_, _) => FillModList();
         modList.SelectedIndexChanged += (_, _) => SelectMod();
         foreach (var c in new Control[] { high, mid, low, keep, offset, band, priorityValue, darUpgrade, darKeep, replaceExisting, readableNames })
@@ -326,18 +337,69 @@ sealed class MainForm : Form
         settings.ModsDir = instance.ModsDir;
         settings.Profile = (string)profile.SelectedItem;
         settings.Save();
+        if (scanning) return;
+        scanning = true;
         UseWaitCursor = true;
         var inst = instance;
         var profileDir = Path.Combine(inst.ProfilesDir, settings.Profile);
-        Log("Scanning all mods of the profile…");
+        var withDisabled = showDisabled.Checked;
+        Log(withDisabled ? "Scanning all mods of the profile…" : "Scanning the enabled mods of the profile…");
         try
         {
-            var all = ModList.All(profileDir);
-            enabledMods = all.Where(m => m.Enabled).Select(m => m.Name).ToList();
-            var title = Text;
-            IProgress<int> progress = new Progress<int>(n => Text = $"{title} - scanning {n}/{all.Count}");
-            var done = 0;
-            scans = await Task.Run(() => all
+            scans = [];
+            disabledScanned = false;
+            profileMods = ModList.All(profileDir);
+            enabledMods = profileMods.Where(m => m.Enabled).Select(m => m.Name).ToList();
+            var found = await ScanModsAsync(inst, profileMods.Where(m => m.Enabled || withDisabled).ToList());
+            scans = found;
+            disabledScanned = withDisabled;
+            allPriorities = scans.Where(s => s.Enabled).SelectMany(s =>
+                s.Scan.Submods.Where(x => !x.Disabled).Select(x => new PriorityUse(x.Project, x.Priority, x.Key))
+                 .Concat(s.Scan.DarFolders.Select(d => new PriorityUse(d.Project, d.Priority, d.Key)))).ToList();
+            LogScanResult(found);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log($"Scan failed: {e.Message}");
+        }
+        finally { scanning = false; UseWaitCursor = false; }
+        FillModList();
+        if (showDisabled.Checked && !disabledScanned) await ScanDisabledAsync();   // ticked during the scan
+    }
+
+    /// <summary>
+    /// Ticking "Show disabled mods" after a scan without them scans only the disabled mods and adds them to the list.
+    /// They don't change anything else: priorities and providers come from the enabled mods only.
+    /// </summary>
+    async Task ScanDisabledAsync()
+    {
+        if (scanning || disabledScanned || instance is null || profileMods.Count == 0) return;
+        scanning = true;
+        UseWaitCursor = true;
+        Log("Scanning the disabled mods of the profile…");
+        try
+        {
+            var found = await ScanModsAsync(instance, profileMods.Where(m => !m.Enabled).ToList());
+            scans.AddRange(found);
+            disabledScanned = true;
+            LogScanResult(found);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log($"Scan failed: {e.Message}");
+        }
+        finally { scanning = false; UseWaitCursor = false; }
+        FillModList();
+    }
+
+    async Task<List<(ModScan Scan, bool Enabled)>> ScanModsAsync(Mo2Instance inst, List<(string Name, bool Enabled)> mods)
+    {
+        var title = Text;
+        IProgress<int> progress = new Progress<int>(n => { if (scanning) Text = $"{title} - scanning {n}/{mods.Count}"; });
+        var done = 0;
+        try
+        {
+            return await Task.Run(() => mods
                 .Where(m => Directory.Exists(Path.Combine(inst.ModsDir, m.Name)))
                 .Select(m =>
                 {
@@ -347,19 +409,16 @@ sealed class MainForm : Form
                 })
                 .Where(x => x.Scan.HasAnimations)
                 .ToList());
-            Text = title;
-            allPriorities = scans.Where(s => s.Enabled).SelectMany(s =>
-                s.Scan.Submods.Where(x => !x.Disabled).Select(x => new PriorityUse(x.Project, x.Priority, x.Key))
-                 .Concat(s.Scan.DarFolders.Select(d => new PriorityUse(d.Project, d.Priority, d.Key)))).ToList();
-            Log($"Profile '{settings.Profile}': {scans.Count(s => s.Enabled)} enabled and {scans.Count(s => !s.Enabled)} disabled mods with OAR/DAR animations.");
-            foreach (var e in scans.SelectMany(s => s.Scan.Errors).Take(20)) Log($"  read error: {e}");
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            Log($"Scan failed: {e.Message}");
-        }
-        finally { UseWaitCursor = false; }
-        FillModList();
+        finally { Text = title; }
+    }
+
+    void LogScanResult(List<(ModScan Scan, bool Enabled)> found)
+    {
+        Log(disabledScanned
+            ? $"Profile '{settings.Profile}': {scans.Count(s => s.Enabled)} enabled and {scans.Count(s => !s.Enabled)} disabled mods with OAR/DAR animations."
+            : $"Profile '{settings.Profile}': {scans.Count(s => s.Enabled)} enabled mods with OAR/DAR animations (disabled mods not scanned).");
+        foreach (var e in found.SelectMany(s => s.Scan.Errors).Take(20)) Log($"  read error: {e}");
     }
 
     void FillModList()

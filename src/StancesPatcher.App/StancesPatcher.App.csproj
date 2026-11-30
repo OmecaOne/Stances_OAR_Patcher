@@ -14,10 +14,13 @@
     <Version>0.1.0</Version>
     <Product>Stances OAR Patcher</Product>
     <Authors>OmecaOne</Authors>
+    <ApplicationIcon>StancesOARPatcher.ico</ApplicationIcon>
     <!-- dotnet publish: one small exe that needs the .NET Desktop Runtime -->
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
+    <!-- .NET 9+ marks the exe CET-compatible (hardware shadow stack); MO2's USVFS injection then crashes it before Main. -->
+    <CETCompat>false</CETCompat>
   </PropertyGroup>
 
 </Project>
