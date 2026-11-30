@@ -18,6 +18,9 @@ sealed class MainForm : Form
     readonly Dictionary<string, int> manual = [];
     readonly Dictionary<string, string> manualNames = [];
     bool updating;
+    bool fillingProfiles;
+    /// <summary>Set after the first scan; from then on choosing another instance or profile rescans.</summary>
+    bool started;
 
     // --- controls ---------------------------------------------------------------------------
     readonly ComboBox instances = new() { Width = 460, DropDownStyle = ComboBoxStyle.DropDownList };
@@ -109,9 +112,16 @@ sealed class MainForm : Form
         layout.Controls.Add(log, 0, 3);
         Controls.Add(layout);
 
-        showDisabled.Checked = settings.ShowDisabled;
+        ApplySettings();
         chooseFolder.Click += (_, _) => ChooseFolder();
         instances.SelectedIndexChanged += (_, _) => InstanceChanged();
+        profile.SelectedIndexChanged += async (_, _) =>
+        {
+            if (fillingProfiles || profile.SelectedItem is not string p) return;
+            settings.Profile = p;
+            settings.Save();
+            await ScanAsync();
+        };
         scan.Click += async (_, _) => await ScanAsync();
         showDisabled.CheckedChanged += (_, _) => { settings.ShowDisabled = showDisabled.Checked; settings.Save(); FillModList(); };
         filter.TextChanged += (_, _) => FillModList();
@@ -121,7 +131,7 @@ sealed class MainForm : Form
             {
                 case CheckBox cb: cb.CheckedChanged += (_, _) => OptionsChanged(c); break;
                 case RadioButton rb: rb.CheckedChanged += (_, _) => { if (rb.Checked) OptionsChanged(c); }; break;
-                case NumericUpDown n: n.ValueChanged += (_, _) => Recompute(); break;
+                case NumericUpDown n: n.ValueChanged += (_, _) => PriorityValueChanged(); break;
             }
         selectAll.Click += (_, _) => SetAll(true);
         selectNone.Click += (_, _) => SetAll(false);
@@ -130,9 +140,58 @@ sealed class MainForm : Form
         // The splitter position only sticks once the window has its size.
         Shown += async (_, _) =>
         {
-            split.SplitterDistance = 500;
+            split.SplitterDistance = Math.Clamp(settings.SplitterDistance, 200, Math.Max(200, split.Width - 300));
             if (FindInstance()) await ScanAsync();
+            started = true;
         };
+        FormClosing += (_, _) =>
+        {
+            settings.Maximized = WindowState == FormWindowState.Maximized;
+            if (WindowState == FormWindowState.Normal) (settings.WindowWidth, settings.WindowHeight) = (Width, Height);
+            settings.SplitterDistance = split.SplitterDistance;
+            settings.Save();
+        };
+    }
+
+    /// <summary>Puts last run's choices into the controls (before their change events are wired).</summary>
+    void ApplySettings()
+    {
+        Width = Math.Max(900, settings.WindowWidth);
+        Height = Math.Max(600, settings.WindowHeight);
+        if (settings.Maximized) WindowState = FormWindowState.Maximized;
+        showDisabled.Checked = settings.ShowDisabled;
+        high.Checked = settings.Stances.Contains(nameof(Stance.High));
+        mid.Checked = settings.Stances.Contains(nameof(Stance.Mid));
+        low.Checked = settings.Stances.Contains(nameof(Stance.Low));
+        keep.Checked = settings.PriorityMode == nameof(PriorityMode.Keep);
+        offset.Checked = settings.PriorityMode == nameof(PriorityMode.Offset);
+        band.Checked = !keep.Checked && !offset.Checked;
+        priorityValue.Enabled = !keep.Checked;
+        priorityValue.Value = offset.Checked ? settings.OffsetValue : settings.BandBase;
+        darKeep.Checked = settings.DarMode == nameof(DarMode.KeepDar);
+        darUpgrade.Checked = !darKeep.Checked;
+        replaceExisting.Checked = settings.ReplaceExisting;
+        readableNames.Checked = settings.ReadableNames;
+    }
+
+    /// <summary>Stores the option controls in the settings file.</summary>
+    void SaveOptions()
+    {
+        settings.Stances = SelectedStances().Select(s => s.ToString()).ToList();
+        settings.PriorityMode = keep.Checked ? nameof(PriorityMode.Keep) : offset.Checked ? nameof(PriorityMode.Offset) : nameof(PriorityMode.Band);
+        settings.DarMode = darKeep.Checked ? nameof(DarMode.KeepDar) : nameof(DarMode.Upgrade);
+        settings.ReplaceExisting = replaceExisting.Checked;
+        settings.ReadableNames = readableNames.Checked;
+        settings.Save();
+    }
+
+    void PriorityValueChanged()
+    {
+        if (updating) return;
+        if (offset.Checked) settings.OffsetValue = (int)priorityValue.Value;
+        else if (band.Checked) settings.BandBase = (int)priorityValue.Value;
+        settings.Save();
+        Recompute();
     }
 
     // --- layout helpers ---------------------------------------------------------------------
@@ -241,14 +300,20 @@ sealed class MainForm : Form
         instances.SelectedItem = existing;
     }
 
-    void InstanceChanged()
+    /// <summary>Fills the profile list (last used profile preselected); after startup a new choice rescans at once.</summary>
+    async void InstanceChanged()
     {
         instance = instances.SelectedItem as Mo2Instance;
+        fillingProfiles = true;
         profile.Items.Clear();
-        if (instance is null) return;
-        foreach (var p in Mo2.Profiles(instance)) profile.Items.Add(p);
-        profile.SelectedItem = profile.Items.Contains(settings.Profile) ? settings.Profile : profile.Items.Cast<object>().FirstOrDefault();
-        if (profile.Items.Count == 0) Log($"No profiles with a modlist.txt in {instance.ProfilesDir}.");
+        if (instance is not null)
+        {
+            foreach (var p in Mo2.Profiles(instance)) profile.Items.Add(p);
+            profile.SelectedItem = profile.Items.Contains(settings.Profile) ? settings.Profile : profile.Items.Cast<object>().FirstOrDefault();
+            if (profile.Items.Count == 0) Log($"No profiles with a modlist.txt in {instance.ProfilesDir}.");
+        }
+        fillingProfiles = false;
+        if (started && instance is not null && profile.SelectedItem is not null) await ScanAsync();
     }
 
     async Task ScanAsync()
@@ -473,11 +538,12 @@ sealed class MainForm : Form
         {
             priorityValue.Enabled = !keep.Checked;
             updating = true;
-            priorityValue.Value = offset.Checked ? 100_000_000 : PatchOptions.DefaultBandBase;
+            priorityValue.Value = offset.Checked ? settings.OffsetValue : settings.BandBase;
             updating = false;
         }
         if (source is CheckBox cb && (cb == high || cb == mid || cb == low) && current is not null)
             outName.Text = DefaultOutName();
+        SaveOptions();
         Recompute();
     }
 
