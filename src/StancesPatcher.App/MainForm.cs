@@ -75,11 +75,14 @@ sealed class MainForm : Form
         BuildGrid();
         var split = new SplitContainer { Dock = DockStyle.Fill, FixedPanel = FixedPanel.Panel1 };
         split.Panel1.Controls.Add(left);
-        split.Panel2.Controls.Add(grid);
-
+        // Submod buttons sit right above the submod list, so it's clear what they act on.
         var selectAll = new Button { Text = "Select all", AutoSize = true };
         var selectNone = new Button { Text = "Select none", AutoSize = true };
         var resetEdits = new Button { Text = "Reset priority/name edits", AutoSize = true };
+        var submodBar = Flow(Caption("Submods:"), selectAll, selectNone, resetEdits);
+        submodBar.Dock = DockStyle.Top;
+        split.Panel2.Controls.Add(grid);
+        split.Panel2.Controls.Add(submodBar);
         var write = new Button
         {
             Text = "Write patch", Width = 220, Height = 52, Font = new Font(Font.FontFamily, 13f, FontStyle.Bold),
@@ -91,7 +94,6 @@ sealed class MainForm : Form
             Group("Priority", keep, offset, band, priorityValue),
             Group("DAR folders", darUpgrade, darKeep),
             Group("Options", replaceExisting, readableNames),
-            Group("Submods in the list", selectAll, selectNone, resetEdits),
             Group("Output mod (new folder in the mods folder)", outName),
             write,
         ]);
